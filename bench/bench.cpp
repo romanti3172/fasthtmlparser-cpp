@@ -10,10 +10,13 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <memory_resource>
 #include <sstream>
 #include <string>
@@ -687,6 +690,10 @@ int main(int argc, char** argv) {
     std::string books_x10;
     for (int i = 0; i < 10; ++i) books_x10 += books;
     std::string books_no_end = replace_all(replace_all(books, "</li>", ""), "</p>", "");
+    // the books page with a product block, as in the .NET benchmark
+    std::string books_json_ld = replace_all(
+        books, "</head>",
+        R"(<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"A Light in the Attic","offers":{"@type":"Offer","price":"51.77","priceCurrency":"GBP"}}</script></head>)");
 
     FastQueries fq;
     Lexbor lx;
@@ -729,6 +736,15 @@ int main(int argc, char** argv) {
               << digest(books_fh(books, true)) << "\nquotes: fasthtmlparser " << digest(quotes_fast(quotes))
               << "; sanblch " << digest(quotes_fh(quotes, true)) << "\n";
 #endif
+    {
+        auto product = fhp::json_ld(books_json_ld, "https://example.com/p/1").find("Product");
+        auto offer = product ? product->get_item("offers") : std::nullopt;
+        auto price = offer ? offer->get_decimal("price") : std::nullopt;
+        if (!price || price->to_string() != "51.77") {
+            std::cerr << "json-ld: the product of the books page is not read\n";
+            ok = false;
+        }
+    }
     std::cout << "Book { title: \"" << expected[0].title << "\", price: \"" << expected[0].price << "\", rating: \""
               << expected[0].rating << "\" }\n"
               << expected_quotes[0].author << "\n\n";
@@ -798,6 +814,36 @@ int main(int argc, char** argv) {
     }
     row("parse + sanitize books 51 KB", "fasthtmlparser", books.size(),
         [&] { sink = sink + fhp::sanitize_html(books).size(); });
+
+    // JSON-LD of a parsed page: the items of its blocks, with the blocks found among the tags (the other libraries
+    // have no such reader); throughput of the HTML. FHP_BENCH_JSONLD names a folder of pages with real JSON-LD
+    // (jsonld-*.html: third-party pages, not in the repository) to time as well.
+    const std::string json_ld_url = "https://example.com/p/1";
+    std::vector<std::pair<std::string, std::string>> json_ld_pages = {
+        {"json-ld quotes 11 KB (no block)", quotes},
+        {"json-ld books 51 KB + a product block", books_json_ld},
+    };
+    if (const char* dir = std::getenv("FHP_BENCH_JSONLD")) {
+        std::vector<std::filesystem::path> local;
+        for (const auto& e : std::filesystem::directory_iterator(dir)) {
+            std::string file = e.path().filename().string();
+            if (file.starts_with("jsonld-") && e.path().extension() == ".html") local.push_back(e.path());
+        }
+        std::sort(local.begin(), local.end());
+        for (const auto& path : local) {
+            std::ifstream in(path, std::ios::binary);
+            std::string html((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            json_ld_pages.emplace_back("json-ld " + path.stem().string().substr(7) + " " +
+                                           std::to_string(html.size() / 1024) + " KB",
+                                       std::move(html));
+        }
+    }
+    for (const auto& [name, html] : json_ld_pages) {
+        fhp::Document doc = fhp::Document::parse(html, json_ld_url);
+        row(name, "fasthtmlparser", html.size(), [&] { sink = sink + doc.json_ld().items().size(); });
+        row("parse + " + name, "fasthtmlparser", html.size(),
+            [&] { sink = sink + fhp::json_ld(html, json_ld_url).items().size(); });
+    }
 
     row("scrape 20 books", "fasthtmlparser find", 0, [&] { keep(books_fast(books)); });
     row("scrape 20 books", "fasthtmlparser CSS", 0, [&] { keep(books_fast_css(fq, books)); });

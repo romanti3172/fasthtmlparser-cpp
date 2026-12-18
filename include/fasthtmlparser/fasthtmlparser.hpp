@@ -9,7 +9,9 @@
 #include "attr.hpp"
 #include "cow_string.hpp"
 #include "document.hpp"
+#include "json.hpp"
 #include "query.hpp"
+#include "structured_data.hpp"
 #include "tag.hpp"
 
 #ifndef FASTHTMLPARSER_NO_ALIAS

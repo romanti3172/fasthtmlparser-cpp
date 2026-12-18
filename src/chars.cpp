@@ -317,4 +317,32 @@ bool equal_fold(std::string_view a, std::string_view b) noexcept {
     return i == a.size() && j == b.size();
 }
 
+namespace {
+
+/// The simple upper-case mapping as OrdinalIgnoreCase uses it.
+char32_t ordinal_upper(char32_t c) noexcept {
+    if (c < 0x80) return static_cast<char32_t>(to_upper_ascii(static_cast<char>(c)));
+    // Greek with ypogegrammeni: the full mapping (in the table) is two chars, the simple one the title-case char
+    if (c >= 0x1F80 && c <= 0x1FAF && (c & 0xF) < 8) return c + 8;
+    if (c == 0x1FB3 || c == 0x1FC3 || c == 0x1FF3) return c + 9;
+    const CaseRow* r = find_case(upper_map, c);
+    if (!r || (r->to & 0x80000000u) || r->to < 0x80) return c;
+    return r->to;
+}
+
+} // namespace
+
+bool equal_ordinal_ignore_case(std::string_view a, std::string_view b) noexcept {
+    if (is_ascii(a) && is_ascii(b)) return eq_ignore_ascii_case(a, b);
+    std::size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        Utf8Char x = decode_utf8(a, i);
+        Utf8Char y = decode_utf8(b, j);
+        if (x.c != y.c && ordinal_upper(x.c) != ordinal_upper(y.c)) return false;
+        i += x.size;
+        j += y.size;
+    }
+    return i == a.size() && j == b.size();
+}
+
 } // namespace fasthtmlparser::detail

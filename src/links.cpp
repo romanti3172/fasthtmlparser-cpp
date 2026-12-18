@@ -218,7 +218,7 @@ bool parse_authority(Url& u, std::string_view authority) {
     return true;
 }
 
-/// lenient: a relative reference as .NET reads it, with ':' in its first segment ("java script:x").
+/// lenient: a relative reference as .NET reads it, with ':' in its first segment ("java script:x", ":x").
 bool parse_no_fragment(std::string_view raw, Url& u, bool lenient) {
     for (unsigned char c : raw)
         if (c < 0x20 || c == 0x7f) return false; // invalid control character in URL
@@ -227,7 +227,10 @@ bool parse_no_fragment(std::string_view raw, Url& u, bool lenient) {
         return true;
     }
     std::string_view scheme, rest;
-    if (!get_scheme(raw, scheme, rest)) return false;
+    if (!get_scheme(raw, scheme, rest)) {
+        if (!lenient) return false;
+        rest = raw; // ":x" is a relative path for .NET
+    }
     u.scheme.assign(scheme);
     for (char& c : u.scheme) c = to_lower_ascii(c);
 
@@ -398,15 +401,42 @@ bool valid_utf8(std::string_view s) {
     return true;
 }
 
+/// A char .NET writes unescaped in an IRI (RFC 3987 ucschar; iprivate only in the query). With stand_ins, those of
+/// control chars (see protect_controls) are let through: they are put back after display.
+bool iri_char(char32_t c, bool query, bool stand_ins) {
+    if (stand_ins && c >= 0x100000 && c <= 0x10007F) return true;
+    if (c >= 0xE000 && c <= 0xF8FF) return query;
+    if (c >= 0xF0000) return query && (c & 0xFFFF) <= 0xFFFD;
+    if (c >= 0x10000) return (c & 0xFFFF) <= 0xFFFD && !(c >= 0xE0000 && c <= 0xE0FFF);
+    return (c >= 0xA0 && c <= 0xD7FF) || (c >= 0xF900 && c <= 0xFDCF) || (c >= 0xFDF0 && c <= 0xFFEF);
+}
+
 /// Decodes %XX escapes except those of reserved and control characters; escaped bytes of non-ASCII text are
 /// decoded when they form valid UTF-8.
-void unescape_for_display(std::string_view s, std::string& out) {
-    if (s.find('%') == npos) {
+void unescape_for_display(std::string_view s, std::string& out, bool query, bool stand_ins) {
+    if (s.find('%') == npos && is_ascii(s)) {
         out.append(s);
         return;
     }
     auto escaped = [&](std::size_t j) { return j + 2 < s.size() && s[j] == '%' && is_hex(s[j + 1]) && is_hex(s[j + 2]); };
     for (std::size_t i = 0; i < s.size();) {
+        if (static_cast<unsigned char>(s[i]) >= 0x80) {
+            // a raw char (the query keeps them): escaped when an IRI may not hold it
+            Utf8Char ch = decode_utf8(s, i);
+            bool broken = ch.c == 0xFFFD && ch.size == 1;
+            if (broken || iri_char(ch.c, query, stand_ins)) {
+                out.append(s.substr(i, ch.size));
+            } else {
+                for (std::size_t k = 0; k < ch.size; ++k) {
+                    unsigned char b = static_cast<unsigned char>(s[i + k]);
+                    out.push_back('%');
+                    out.push_back(upper_hex[b >> 4]);
+                    out.push_back(upper_hex[b & 15]);
+                }
+            }
+            i += ch.size;
+            continue;
+        }
         if (!escaped(i)) {
             out.push_back(s[i++]);
             continue;
@@ -429,10 +459,20 @@ void unescape_for_display(std::string_view s, std::string& out) {
             run.push_back(static_cast<char>(v));
             j += 3;
         }
-        if (valid_utf8(run))
-            out += run;
-        else
+        if (!valid_utf8(run)) {
             out.append(s.substr(i, j - i));
+            i = j;
+            continue;
+        }
+        // char by char: those an IRI may not hold stay escaped
+        for (std::size_t k = 0; k < run.size();) {
+            Utf8Char ch = decode_utf8(run, k);
+            if (iri_char(ch.c, query, stand_ins))
+                out.append(run, k, ch.size);
+            else
+                out.append(s.substr(i + 3 * k, 3 * ch.size));
+            k += ch.size;
+        }
         i = j;
     }
 }
@@ -454,7 +494,7 @@ std::string lossy(std::string_view s) {
 }
 
 /// Writes a resolved URL as the .NET version does (System.Uri.ToString).
-std::string display_string(const Url& u) {
+std::string display_string(const Url& u, bool stand_ins = false) {
     std::string scheme = u.scheme;
     for (char& c : scheme) c = to_lower_ascii(c);
     std::string b = scheme;
@@ -470,7 +510,11 @@ std::string display_string(const Url& u) {
             }
             std::string_view host, port;
             split_host_port(u.host, host, port);
+            // an IPv6 address keeps its brackets
+            bool brackets = !u.host.empty() && u.host[0] == '[';
+            if (brackets) b.push_back('[');
             b += to_lower(lossy(host));
+            if (brackets) b.push_back(']');
             if (!port.empty() && port != default_port(scheme)) {
                 b.push_back(':');
                 b.append(port);
@@ -478,15 +522,15 @@ std::string display_string(const Url& u) {
         }
         std::string path = escaped_path(u);
         if (path.empty() && !u.host.empty()) path = "/";
-        unescape_for_display(path, b);
+        unescape_for_display(path, b, false, stand_ins);
     }
     if (!u.raw_query.empty() || u.force_query) {
         b.push_back('?');
-        unescape_for_display(u.raw_query, b);
+        unescape_for_display(u.raw_query, b, true, stand_ins);
     }
     if (!u.fragment.empty() || u.force_fragment) {
         b.push_back('#');
-        unescape_for_display(escaped_fragment(u), b);
+        unescape_for_display(escaped_fragment(u), b, false, stand_ins);
     }
     return lossy(b);
 }
@@ -525,12 +569,13 @@ std::string restore_controls(std::string_view s) {
 }
 
 /// A link with its own scheme ("https://…", "mailto:…", "file:…"). "/path" and "//host/path" are relative.
+
+} // namespace
+
 bool is_absolute_link(std::string_view link) {
     Url u;
     return parse_url(trim(link), u) && !u.scheme.empty();
 }
-
-} // namespace
 
 std::optional<Url> absolute_url(std::string_view s) {
     if (s.empty()) return std::nullopt;
@@ -578,6 +623,18 @@ bool is_plain_path(std::string_view link) {
 std::optional<std::string> resolve_relative(std::string_view link, const Url& base) {
     Url r;
     std::string_view t = trim(link);
+    // "//host": .NET gives up on an empty host, a backslash in the host or a port past 65535
+    if (t.starts_with("//")) {
+        std::size_t end = t.find_first_of("/?#", 2);
+        std::string_view authority = end == npos ? t.substr(2) : t.substr(2, end - 2);
+        if (authority.empty() || authority.find('\\') != npos) return std::nullopt;
+        std::string_view host_port = authority.substr(authority.rfind('@') + 1); // npos + 1 is 0
+        std::size_t colon = host_port.rfind(':');
+        if (colon != npos && host_port.find(']', colon) == npos) {
+            std::string_view port = host_port.substr(colon + 1);
+            if (port.size() > 5 || (port.size() == 5 && port > "65535")) return std::nullopt;
+        }
+    }
     // On an http(s) page .NET reads a backslash in the path of a relative link as a slash, as browsers do.
     std::string slashes;
     if ((base.scheme == "http" || base.scheme == "https") && t.find('\\') != npos) {
@@ -588,14 +645,27 @@ std::optional<std::string> resolve_relative(std::string_view link, const Url& ba
         }
         t = slashes;
     }
-    if (parse_url(t, r)) return display_string(resolve_reference(base, r));
+    // .NET escapes a '%' that starts no escape ("15%, 2" gives "15%25, 2"); net/url refuses it
+    auto starts_escape = [&](std::size_t i) { return i + 2 < t.size() && is_hex(t[i + 1]) && is_hex(t[i + 2]); };
+    std::string percents;
+    for (std::size_t i = t.find('%'); i != npos; i = t.find('%', i + 1)) {
+        if (starts_escape(i)) continue;
+        for (std::size_t k = 0; k < t.size(); ++k) {
+            percents.push_back(t[k]);
+            if (t[k] == '%' && !starts_escape(k)) percents += "25";
+        }
+        t = percents;
+        break;
+    }
+    // a link with a scheme that only the repairs above made readable: .NET does not resolve it
+    if (parse_url(t, r)) return r.scheme.empty() ? std::optional<std::string>(display_string(resolve_reference(base, r))) : std::nullopt;
 
     // What net/url refuses and .NET resolves as a relative link: control chars ("jav\tascript:x"), a ':' in the first
     // segment of a path that has no scheme ("java script:x"). A link with a scheme stays as it is.
     std::string protected_link = protect_controls(t);
     Url lenient;
     if (!parse_url(protected_link, lenient, true) || !lenient.scheme.empty()) return std::nullopt;
-    return restore_controls(display_string(resolve_reference(base, lenient)));
+    return restore_controls(display_string(resolve_reference(base, lenient), true));
 }
 
 void page_prefixes(const Url& base, std::optional<std::string>& site, std::optional<std::string>& folder) {

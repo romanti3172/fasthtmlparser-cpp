@@ -175,4 +175,8 @@ std::string_view lower_key(std::string_view s, std::string& buffer);
 /// Case-insensitive equality as Go's strings.EqualFold: ASCII fast path, simple case folding otherwise.
 bool equal_fold(std::string_view a, std::string_view b) noexcept;
 
+/// Equality as .NET's StringComparison.OrdinalIgnoreCase: char by char, by the simple upper-case mapping, where a
+/// char that is not ASCII never equals an ASCII one ("ı" is not "I", the Kelvin sign is not "K").
+bool equal_ordinal_ignore_case(std::string_view a, std::string_view b) noexcept;
+
 } // namespace fasthtmlparser::detail
