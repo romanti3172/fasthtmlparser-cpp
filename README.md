@@ -144,6 +144,47 @@ fhp::html_to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>"); // "## Titl
 A conversion takes about 150 μs for books.toscrape.com (51 KB, 20 books with their links and images) and 105 μs
 without links and images (gcc 16, Release; `bench/` has the rows `markdown ...`).
 
+### Sanitizing HTML
+
+`Document::sanitize()` makes untrusted HTML safe to put in a page (comments, posts, e-mails, scraped content): only
+the allowed tags, attributes, URL schemes and CSS properties are kept. `Node::sanitize()` does it for one tag with its
+content, `sanitize_html()` for a fragment. The output is the same, byte for byte, as `Sanitize()` of the .NET version.
+
+```cpp
+std::string safe = fhp::sanitize_html(user_html);
+fhp::sanitize_html("<p onclick=\"steal()\">Hi <script>alert(1)</script><a href=\"javascript:x()\">me</a></p>");
+// "<p>Hi <a>me</a></p>"
+
+// with the page URL, relative links and images are made absolute
+auto doc = fhp::Document::parse(page, "https://example.com/post");
+fhp::SanitizeOptions options;
+options.link_rel = "nofollow noopener";       // every kept link gets this rel
+options.allowed_attributes.erase("style");
+options.allowed_tags.insert("iframe");        // video embeds
+options.removed_with_content.erase("iframe");
+std::string comment = doc.find(fhp::by(fhp::Tag::ARTICLE))->sanitize(options);
+```
+
+- The result is written anew, never copied: kept tags by their lower-case names with their kept attributes in double
+  quotes, text and attribute values decoded and escaped, every opened element closed (where a browser would end it).
+  Comments, end tags without a start and broken markup give nothing; of attributes of the same name the first is kept.
+- Scripts, event handlers (`on*`), `srcdoc`, `javascript:` and every other URL whose scheme is not allowed, CSS with
+  `url()`, `expression()`, a comment or a backslash, and the tags whose content a browser does not read as HTML
+  (`script`, `style`, `template`, `noscript`, `xmp`, `plaintext`, `svg`, `math`, ...) or that change how the page is
+  read (`base`, `meta`, `link`) are never written, whatever the options say.
+- A tag that is not allowed is left out and its text stays; script, style, form controls, frames, objects, media and
+  `title` are left out with their content.
+- `SanitizeOptions` has the sets `allowed_tags`, `allowed_attributes`, `url_attributes`, `allowed_schemes` (http,
+  https, mailto, tel), `allowed_css_properties` and `removed_with_content`, each starting with the defaults (the
+  `default_...()` functions) and ignoring case; `allow_data_attributes` (`data-*`), `allow_data_images` (`data:image/`
+  png, gif, jpeg, webp, avif, bmp, ico in `img src`; not svg), `absolute_urls` (default true) and `link_rel`. `srcset`
+  is checked URL by URL.
+- A page that starts with `<?xml` is sanitized as HTML, as a browser will read the result.
+- One pass over the parsed tags, linear time on any markup (100,000 nested elements: milliseconds).
+
+Sanitizing books.toscrape.com (51 KB, with its page URL) takes about 165 μs, parsing it and sanitizing it as a
+fragment about 200 μs (gcc 16, Release; `bench/` has the rows `sanitize ...`).
+
 A `Node` is a small handle (the document and an index), cheap to copy. A missing tag is an empty
 `std::optional<Node>`, a missing value is `""`. Decoded values are `CowString`: a view of the page when there is
 nothing to decode, an owned string otherwise (`.view()`, `.str()`, it compares with strings). Every view is valid as
@@ -193,6 +234,12 @@ tags left out or dropped at random, names upper-cased, pages cut off, saved with
   of its source (no page URL) and `markdown()` of up to six blocks per page, with and without links and images: 613
   pages, 647 blocks, about 1.25 MB of Markdown, all byte-identical. `tests/markdown_test.cpp` has the cases of the
   .NET Markdown tests and its hardening tests (linear time on hostile markup, pages cut anywhere, random markup).
+- `sanitize as .NET`: `sanitize()` of every page with the default options and with the two option sets of the .NET
+  tool (`SanitizeA`, `SanitizeB`: every switch used), `sanitize_html` of its source (no page URL) and `sanitize()` of up
+  to six blocks per page: 613 pages, 647 blocks, about 4.9 MB of HTML, all byte-identical. `tests/sanitize_test.cpp`
+  has the cases of the .NET sanitizer tests (XSS vectors, URLs, srcset, styles, options), its hardening tests (linear
+  time on hostile markup) and random markup whose result has only allowed tags and attributes and does not change when
+  sanitized again.
 - `attributes and forms as .NET`: `attributes()`, `forms()` (action, method, enctype, controls, the fields, and the
   fields with each control as the submitter) and `form()` of every tag, on the 121 pages above and on 492 feature
   pages (the HTML of the .NET feature tests): 613 pages, 13,310 tags with attributes, 204 forms, 873 tags with a
@@ -268,7 +315,8 @@ cmake --install build --prefix <dir>
   line breaks
 - `src/document.cpp`: `Document`, `Node`, `Query`, search and navigation; `src/links.cpp`: href / src, mailto:, tel:
 - `src/css.cpp`: CSS selectors; `src/xpath.cpp`: XPath 1.0; `src/forms.cpp`: forms (port of `HtmlForm.cs`);
-  `src/markdown.cpp`: HTML → Markdown (port of `Core/Markdown`)
+  `src/markdown.cpp`: HTML → Markdown (port of `Core/Markdown`); `src/sanitize.cpp`: the sanitizer (port of
+  `Core/Sanitizer`)
 - `include/fasthtmlparser/tag.hpp`, `attr.hpp`, `src/entities.inc`, `src/unicode_tables.inc`: generated by
   `python tools/gen.py ../fasthtmlparser` from the tables of the Go port and the Unicode database
 - `tests/`: doctest; `testdata/`: the pages and the .NET output (shared with the Rust port); `testdata/features`: the

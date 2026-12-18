@@ -139,6 +139,9 @@ bool is_punctuation_or_symbol(char32_t c) noexcept;
 /// .NET char.IsLetterOrDigit: the L* categories and Nd, of the BMP only.
 bool is_letter_or_digit(char32_t c) noexcept;
 
+/// .NET char.IsLetter: the L* categories, of the BMP only.
+inline bool is_letter(char32_t c) noexcept { return c <= 0xFFFF && is_letter_or_digit(c) && !is_numeric(c); }
+
 /// Whether s[i..] starts with a whitespace char (ASCII or Unicode), and its size.
 inline Utf8Char space_at(std::string_view s, std::size_t i, bool& space) noexcept {
     unsigned char b = static_cast<unsigned char>(s[i]);

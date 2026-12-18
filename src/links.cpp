@@ -269,6 +269,7 @@ bool parse_url(std::string_view raw, Url& u, bool lenient = false) {
     if (!parse_no_fragment(hash == npos ? raw : raw.substr(0, hash), u, lenient)) return false;
     if (hash != npos) {
         std::string_view frag = raw.substr(hash + 1);
+        u.force_fragment = frag.empty();
         if (!unescape(frag, Mode::fragment, u.fragment)) return false;
         if (escape(u.fragment, Mode::fragment) == frag)
             u.raw_fragment.clear();
@@ -347,9 +348,10 @@ Url resolve_reference(const Url& base, const Url& r) {
     }
     if (r.path.empty() && !r.force_query && r.raw_query.empty()) {
         url.raw_query = base.raw_query;
-        if (r.fragment.empty()) {
+        if (r.fragment.empty() && !r.force_fragment) {
             url.fragment = base.fragment;
             url.raw_fragment = base.raw_fragment;
+            url.force_fragment = base.force_fragment;
         }
     }
     if (r.path.empty() && !base.opaque.empty()) {
@@ -482,7 +484,7 @@ std::string display_string(const Url& u) {
         b.push_back('?');
         unescape_for_display(u.raw_query, b);
     }
-    if (!u.fragment.empty()) {
+    if (!u.fragment.empty() || u.force_fragment) {
         b.push_back('#');
         unescape_for_display(escaped_fragment(u), b);
     }
@@ -539,16 +541,46 @@ std::optional<Url> absolute_url(std::string_view s) {
     return u;
 }
 
-std::string correct_link(std::string_view raw, std::string_view page_url, const Url* base) {
-    if (raw.empty()) return std::string(page_url);
-    CowString link = decode(raw, true);
-    if (!base) return std::move(link).str();
-    if (is_absolute_link(link)) return std::move(link).str();
+/// A link that is made absolute by putting it after the address of the site or of the folder of the page: a path of
+/// plain chars with nothing to resolve in it (no "." or ".." names, no "//", no percent-escapes), that starts with
+/// "/" or with a name.
+bool is_plain_path(std::string_view link) {
+    unsigned char first = static_cast<unsigned char>(link[0]);
+    if (first == '/' ? link.size() > 1 && link[1] == '/' : !is_alnum(first)) return false;
+    // one pass: only plain chars, and no "/.", "./", "//", ".?" or ".#" (a name that is or ends with a dot, an empty
+    // name)
+    unsigned char previous = 0;
+    for (char ch : link) {
+        unsigned char c = static_cast<unsigned char>(ch);
+        if (!is_alnum(c)) {
+            switch (c) {
+            case '-': case '_': case '~': case '=': case '&': case '+': case ',': case ';':
+                break;
+            case '.':
+                if (previous == '/') return false;
+                break;
+            case '/':
+                if (previous == '.' || previous == '/') return false;
+                break;
+            case '?': case '#':
+                if (previous == '.') return false;
+                break;
+            default:
+                return false;
+            }
+        }
+        previous = c;
+    }
+    // an empty query or fragment, a name that ends with a dot
+    return previous != '.' && previous != '?' && previous != '#';
+}
+
+std::optional<std::string> resolve_relative(std::string_view link, const Url& base) {
     Url r;
     std::string_view t = trim(link);
     // On an http(s) page .NET reads a backslash in the path of a relative link as a slash, as browsers do.
     std::string slashes;
-    if ((base->scheme == "http" || base->scheme == "https") && t.find('\\') != npos) {
+    if ((base.scheme == "http" || base.scheme == "https") && t.find('\\') != npos) {
         slashes.assign(t);
         for (char& c : slashes) {
             if (c == '?' || c == '#') break;
@@ -556,14 +588,36 @@ std::string correct_link(std::string_view raw, std::string_view page_url, const 
         }
         t = slashes;
     }
-    if (parse_url(t, r)) return display_string(resolve_reference(*base, r));
+    if (parse_url(t, r)) return display_string(resolve_reference(base, r));
 
     // What net/url refuses and .NET resolves as a relative link: control chars ("jav\tascript:x"), a ':' in the first
     // segment of a path that has no scheme ("java script:x"). A link with a scheme stays as it is.
     std::string protected_link = protect_controls(t);
     Url lenient;
-    if (!parse_url(protected_link, lenient, true) || !lenient.scheme.empty()) return std::move(link).str();
-    return restore_controls(display_string(resolve_reference(*base, lenient)));
+    if (!parse_url(protected_link, lenient, true) || !lenient.scheme.empty()) return std::nullopt;
+    return restore_controls(display_string(resolve_reference(base, lenient)));
+}
+
+void page_prefixes(const Url& base, std::optional<std::string>& site, std::optional<std::string>& folder) {
+    auto make = [&](std::string_view link, std::optional<std::string>& out) {
+        out.reset();
+        std::optional<std::string> resolved = resolve_relative(link, base);
+        if (!resolved || resolved->size() < link.size() ||
+            resolved->compare(resolved->size() - link.size(), npos, link) != 0)
+            return;
+        out = resolved->substr(0, resolved->size() - link.size());
+    };
+    make("/x", site);
+    make("x", folder);
+}
+
+std::string correct_link(std::string_view raw, std::string_view page_url, const Url* base) {
+    if (raw.empty()) return std::string(page_url);
+    CowString link = decode(raw, true);
+    if (!base) return std::move(link).str();
+    if (is_absolute_link(link)) return std::move(link).str();
+    if (std::optional<std::string> resolved = resolve_relative(link, *base)) return std::move(*resolved);
+    return std::move(link).str();
 }
 
 } // namespace detail

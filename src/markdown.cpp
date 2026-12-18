@@ -247,40 +247,6 @@ std::string_view language_of(std::string_view classes) {
     return {};
 }
 
-/// A link that is made absolute by putting it after the address of the site or of the folder of the page: a path of
-/// plain chars with nothing to resolve in it (no "." or ".." names, no "//", no percent-escapes), that starts with
-/// "/" or with a name.
-bool is_plain_path(std::string_view link) {
-    unsigned char first = static_cast<unsigned char>(link[0]);
-    if (first == '/' ? link.size() > 1 && link[1] == '/' : !is_alnum(first)) return false;
-    // one pass: only plain chars, and no "/.", "./", "//", ".?" or ".#" (a name that is or ends with a dot, an empty
-    // name)
-    unsigned char previous = 0;
-    for (char ch : link) {
-        unsigned char c = static_cast<unsigned char>(ch);
-        if (!is_alnum(c)) {
-            switch (c) {
-            case '-': case '_': case '~': case '=': case '&': case '+': case ',': case ';':
-                break;
-            case '.':
-                if (previous == '/') return false;
-                break;
-            case '/':
-                if (previous == '.' || previous == '/') return false;
-                break;
-            case '?': case '#':
-                if (previous == '.') return false;
-                break;
-            default:
-                return false;
-            }
-        }
-        previous = c;
-    }
-    // an empty query or fragment, a name that ends with a dot
-    return previous != '.' && previous != '?' && previous != '#';
-}
-
 /// An address worth writing: not a script and not a file packed into the page.
 bool is_usable_url(std::string_view url) {
     if (url.empty()) return false;
@@ -956,15 +922,10 @@ private:
     void read_page() {
         page_read_ = true;
         if (!d_.base) return;
-        auto make = [this](std::string_view link, std::string& out) {
-            std::string resolved = correct_link(link, d_.url, &*d_.base);
-            if (resolved.size() < link.size() || resolved.compare(resolved.size() - link.size(), npos, link) != 0)
-                return false;
-            out = resolved.substr(0, resolved.size() - link.size());
-            return true;
-        };
-        has_site_ = make("/x", page_site_);
-        has_folder_ = make("x", page_folder_);
+        std::optional<std::string> site, folder;
+        page_prefixes(*d_.base, site, folder);
+        if ((has_site_ = site.has_value())) page_site_ = std::move(*site);
+        if ((has_folder_ = folder.has_value())) page_folder_ = std::move(*folder);
     }
 
     void write_image(int index) {

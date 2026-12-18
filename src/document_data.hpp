@@ -82,6 +82,21 @@ inline bool is_markup_start(std::string_view s, std::size_t i) noexcept {
     return is_ascii_alpha(c) || c == '/' || c == '!' || c == '?';
 }
 
+/// One HTML5 optional-end-tag rule: the tags it ends and the elements that stop the search for them.
+struct ImpliedRule {
+    const bool* targets = nullptr; // by Tag; null: no rule
+    const bool* stops = nullptr;
+    const int* keys = nullptr; // the targets as a list
+    std::size_t key_count = 0;
+};
+
+/// The rules the start of a tag of key applies: p, when it ends an open <p> (a block); own, when it ends one of its
+/// kind (li, dt/dd, td/th, tr, tbody, option, ...).
+void implied_ends(int key, ImpliedRule& p, ImpliedRule& own) noexcept;
+
+/// A void element (br, img, ...) or a declaration.
+bool is_void_tag(int key) noexcept;
+
 /// The position of the '<' of the end tag (e.g. "</script"), or s.size() if there is none.
 std::size_t find_raw_text_end(std::string_view s, std::size_t from, std::string_view end_tag) noexcept;
 

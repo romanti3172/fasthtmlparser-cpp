@@ -6,6 +6,7 @@
 #include <memory>
 #include <memory_resource>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -155,6 +156,78 @@ struct MarkdownOptions {
     bool links = true;
     /// Images are written as ![alt](address); false leaves them out.
     bool images = true;
+};
+
+/// Orders names ignoring ASCII case, so that a set of names finds "STYLE" as "style" (as .NET's OrdinalIgnoreCase).
+struct IgnoreCaseLess {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const noexcept {
+        std::size_t n = a.size() < b.size() ? a.size() : b.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            unsigned char x = static_cast<unsigned char>(a[i]), y = static_cast<unsigned char>(b[i]);
+            if (x >= 'A' && x <= 'Z') x = static_cast<unsigned char>(x | 0x20);
+            if (y >= 'A' && y <= 'Z') y = static_cast<unsigned char>(y | 0x20);
+            if (x != y) return x < y;
+        }
+        return a.size() < b.size();
+    }
+};
+
+/// A set of tag, attribute, scheme or property names; case is ignored.
+using NameSet = std::set<std::string, IgnoreCaseLess>;
+
+/// What sanitize() keeps of untrusted HTML: the tags, attributes, URL schemes and CSS properties that are allowed.
+/// Every set starts with the defaults and can be changed in place:
+///
+///     fasthtmlparser::SanitizeOptions options;
+///     options.allowed_tags.insert("iframe"); // video embeds
+///     options.allowed_attributes.insert("allowfullscreen");
+///     options.allowed_attributes.erase("style");
+///     std::string safe = fasthtmlparser::sanitize_html(comment, options);
+///
+/// The result is written anew, never copied from the input: every kept tag is written by its lower-case name with its
+/// kept attributes in double quotes, every text is escaped, and every element that is opened is closed. Whatever is in
+/// the sets, these are never written: attributes whose name starts with "on" (event handlers), srcdoc, and the tags
+/// script, style, template, noscript, noembed, noframes, xmp, plaintext, listing, base, meta, link, frame, frameset,
+/// svg and math: in a browser their content is not read as HTML, so escaping it does not make it safe.
+struct SanitizeOptions {
+    /// Tags that are kept. A tag that is not in the set is left out, its content stays (unless the tag is in
+    /// removed_with_content). Default: the tags of text, lists, tables, links, images and the page sections (p, b, a,
+    /// img, table, article, ...); no forms, frames or media.
+    NameSet allowed_tags = default_tags();
+    /// Attributes that are kept on every allowed tag. Default: href, src, alt, title, class, id, style, the table and
+    /// list attributes, and the old presentation attributes (align, width, color, ...).
+    NameSet allowed_attributes = default_attributes();
+    /// Attributes that hold a URL: a value whose scheme is not in allowed_schemes is left out with its attribute
+    /// (javascript:, data:, vbscript:). srcset is checked URL by URL.
+    NameSet url_attributes = default_url_attributes();
+    /// URL schemes that are kept. Default: http, https, mailto, tel. A relative URL has none and is kept.
+    NameSet allowed_schemes = default_schemes();
+    /// CSS properties kept in a style attribute (when style is allowed): colors, fonts, text alignment, margins,
+    /// padding, borders, sizes. A value with url(, expression, a backslash, a comment or '<' is left out with its
+    /// property.
+    NameSet allowed_css_properties = default_css_properties();
+    /// Tags that are left out together with their content: script, style, form controls with their options, frames,
+    /// objects, media players with their fallback text, title, svg, math. Removing a tag from this set keeps its
+    /// content as text; an allowed tag is kept whether it is here or not.
+    NameSet removed_with_content = default_removed_with_content();
+    /// Keeps data-* attributes.
+    bool allow_data_attributes = false;
+    /// Keeps images inlined in the page: a data:image/... URL (png, gif, jpeg, webp, avif, bmp, ico; not svg) in the
+    /// src of an img.
+    bool allow_data_images = false;
+    /// Relative URLs are made absolute when the document has a page URL (Document::parse(html, url)).
+    bool absolute_urls = true;
+    /// When not empty (or blank), every kept link (a with href) gets this rel in place of its own: "nofollow noopener"
+    /// for links in comments. Default: empty (the link's own rel, if allowed).
+    std::string link_rel;
+
+    static const NameSet& default_tags();
+    static const NameSet& default_attributes();
+    static const NameSet& default_url_attributes();
+    static const NameSet& default_schemes();
+    static const NameSet& default_css_properties();
+    static const NameSet& default_removed_with_content();
 };
 
 // ----- the search shortcuts of z3l.FastHtmlParser, on a Document (the page) and a Node (the tags inside it) -----
@@ -349,6 +422,13 @@ public:
     /// its content, so a heading gives "## Title", a link "[text](address)", a table a table; "" when nothing in it
     /// is shown. Links and images are absolute when the document has a page URL. See Document::markdown.
     std::string markdown(const MarkdownOptions& options = {}) const;
+
+    // ----- Sanitize -----
+
+    /// The tag with its content, sanitized (see Document::sanitize). The tag itself is kept only when it is allowed
+    /// (a body gives its content).
+    std::string sanitize() const;
+    std::string sanitize(const SanitizeOptions& options) const;
 
     // ----- navigation -----
 
@@ -635,6 +715,17 @@ public:
     /// layout of a page the blocks in its cells. One pass over the tags: linear time on any markup.
     std::string markdown(const MarkdownOptions& options = {}) const;
 
+    /// The whole document made safe to put in a page (comments, posts, e-mails, scraped content): only the allowed
+    /// tags, attributes, URL schemes and CSS properties are kept, see SanitizeOptions. The result is written anew:
+    /// kept tags by their lower-case names with their kept attributes in double quotes, text and attribute values
+    /// decoded and escaped, every opened element closed; comments, end tags without a start and broken markup give
+    /// nothing. Scripts, event handlers, javascript: and other URLs with a scheme that is not allowed, CSS with url()
+    /// or expression(), svg, math, style, template are never written. A tag that is not allowed is left out and its
+    /// text stays; script, style, form controls, frames, media and the like are left out with their content. With a
+    /// page URL relative links and images are made absolute. One pass over the tags: linear time on any markup.
+    std::string sanitize() const;
+    std::string sanitize(const SanitizeOptions& options) const;
+
     /// The tags the XPath expression selects. Throws std::invalid_argument on an invalid expression and
     /// std::logic_error on one that gives no node-set.
     std::vector<Node> xpath(std::string_view expression) const;
@@ -666,6 +757,10 @@ std::string html_to_text_line_breaks(std::string_view html);
 
 /// An HTML fragment as Markdown, as Document::markdown gives it (no page URL: links stay as written); "" for "".
 std::string html_to_markdown(std::string_view html, const MarkdownOptions& options = {});
+
+/// An HTML fragment sanitized, as Document::sanitize gives it (no page URL: links stay as written); "" for "".
+std::string sanitize_html(std::string_view html);
+std::string sanitize_html(std::string_view html, const SanitizeOptions& options);
 
 /// The tags of the list at the level of the first one (the outermost tags of a find_all result).
 std::vector<Node> first_level(const std::vector<Node>& nodes);
