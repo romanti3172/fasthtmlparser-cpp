@@ -785,6 +785,20 @@ int main(int argc, char** argv) {
             [&] { sink = sink + doc.markdown({.links = false, .images = false}).size(); });
     }
 
+    // Sanitize of a parsed page (the other libraries have no sanitizer); throughput of the HTML
+    const std::pair<const char*, const std::string*> sanitize_pages[] = {
+        {"sanitize quotes 11 KB", &quotes},
+        {"sanitize laptops 38 KB", &laptops},
+        {"sanitize books 51 KB", &books},
+        {"sanitize books x10 510 KB", &books_x10},
+    };
+    for (const auto& [name, page] : sanitize_pages) {
+        fhp::Document doc = fhp::Document::parse(*page, "https://example.com/catalog/page.html");
+        row(name, "fasthtmlparser", page->size(), [&] { sink = sink + doc.sanitize().size(); });
+    }
+    row("parse + sanitize books 51 KB", "fasthtmlparser", books.size(),
+        [&] { sink = sink + fhp::sanitize_html(books).size(); });
+
     row("scrape 20 books", "fasthtmlparser find", 0, [&] { keep(books_fast(books)); });
     row("scrape 20 books", "fasthtmlparser CSS", 0, [&] { keep(books_fast_css(fq, books)); });
     row("scrape 20 books", "fasthtmlparser XPath", 0, [&] { keep(books_fast_xpath(fq, books)); });

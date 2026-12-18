@@ -11,7 +11,8 @@ add_executable(fasthtmlparser_tests
     conformance_test.cpp
     features_test.cpp
     forms_test.cpp
-    markdown_test.cpp)
+    markdown_test.cpp
+    sanitize_test.cpp)
 target_link_libraries(fasthtmlparser_tests PRIVATE fasthtmlparser::fasthtmlparser doctest::doctest)
 # the conformance test reads the inner positions of the tags from the private header
 target_include_directories(fasthtmlparser_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)

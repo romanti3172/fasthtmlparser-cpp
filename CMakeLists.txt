@@ -25,6 +25,7 @@ add_library(fasthtmlparser
     src/links.cpp
     src/markdown.cpp
     src/parse.cpp
+    src/sanitize.cpp
     src/text.cpp
     src/xpath.cpp)
 add_library(fasthtmlparser::fasthtmlparser ALIAS fasthtmlparser)

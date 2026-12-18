@@ -646,6 +646,22 @@ std::string_view raw_text_end(int key) noexcept {
     return tables().raw_text_ends[key];
 }
 
+namespace {
+ImpliedRule view(const Rule& r) noexcept {
+    return {r.targets.data(), r.stops.data(), r.target_keys.data(), r.target_keys.size()};
+}
+} // namespace
+
+void implied_ends(int key, ImpliedRule& p, ImpliedRule& own) noexcept {
+    p = own = {};
+    if (key < 0) return;
+    const Tables& t = tables();
+    if (t.closes_p[key]) p = view(t.rules[t.p_rule]);
+    if (int r = t.implied_end_rules[key]; r >= 0) own = view(t.rules[r]);
+}
+
+bool is_void_tag(int key) noexcept { return key >= 0 && tables().void_tags[key]; }
+
 void parse(std::string_view src, std::pmr::vector<NodeData>& out, std::pmr::vector<std::pmr::string>& custom_names) {
     // Every tag starts with its own '<', so this is an exact upper bound.
     std::size_t max_tags = count_byte(src, '<');
