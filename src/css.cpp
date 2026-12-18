@@ -186,16 +186,6 @@ bool contains_word(std::string_view list, std::string_view word, bool fold) {
 }
 
 /// Whether the element has the attribute, with or without a value.
-bool has_attribute(const Node& n, std::string_view name) {
-    if (!n.attr_raw(name).empty()) return true;
-    if (data(n).key == Tag::COMMENT.index()) return false;
-    AttrScanner s(n);
-    ScannedAttr a;
-    while (s.next(a))
-        if (equal_fold(s.name(a), name)) return true;
-    return false;
-}
-
 bool attribute_matches(const Node& n, const Simple& s) {
     std::string_view raw = n.attr_raw(s.name);
     const std::string& value = s.value;
