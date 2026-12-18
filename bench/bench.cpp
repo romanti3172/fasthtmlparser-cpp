@@ -771,6 +771,20 @@ int main(int argc, char** argv) {
     });
     row("parse books 51 KB, no copy", "fasthtmlparser", books.size(), [&] { keep(fhp::Document::parse_view(books)); });
 
+    // HTML → Markdown of a parsed page (the other libraries have no such conversion); throughput of the HTML
+    const std::pair<const char*, const std::string*> markdown_pages[] = {
+        {"markdown quotes 11 KB", &quotes},
+        {"markdown laptops 38 KB", &laptops},
+        {"markdown books 51 KB", &books},
+        {"markdown books x10 510 KB", &books_x10},
+    };
+    for (const auto& [name, page] : markdown_pages) {
+        fhp::Document doc = fhp::Document::parse(*page, "https://example.com/catalog/page.html");
+        row(name, "fasthtmlparser", page->size(), [&] { sink = sink + doc.markdown().size(); });
+        row(name, "fasthtmlparser, no links, no images", page->size(),
+            [&] { sink = sink + doc.markdown({.links = false, .images = false}).size(); });
+    }
+
     row("scrape 20 books", "fasthtmlparser find", 0, [&] { keep(books_fast(books)); });
     row("scrape 20 books", "fasthtmlparser CSS", 0, [&] { keep(books_fast_css(fq, books)); });
     row("scrape 20 books", "fasthtmlparser XPath", 0, [&] { keep(books_fast_xpath(fq, books)); });

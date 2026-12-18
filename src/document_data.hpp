@@ -98,6 +98,9 @@ std::size_t match_numeric(std::string_view s, char32_t& c) noexcept;
 std::size_t match_named(std::string_view s, bool in_attribute, std::string_view& value) noexcept;
 
 // text.cpp
+/// s[i] is '<'. The index of the last byte of what is not text there: a comment, a tag, or a tag together with
+/// invisible content (script, style, ...) up to its end tag; npos for an unterminated tag.
+std::size_t skip_markup(std::string_view s, std::size_t i);
 CowString clear_tags(std::string_view s, bool in_pre = false);
 bool is_text(const Node& n, std::string_view expected);
 /// Whether the tag separates words in the one-line text (as jsoup's text()): <br>, blocks, p/h1-h6, table cells.

@@ -204,6 +204,16 @@ bool is_numeric(char32_t c) noexcept {
     return in_ranges(numeric_ranges, c);
 }
 
+bool is_punctuation_or_symbol(char32_t c) noexcept {
+    if (c < 0x80) return c > ' ' && c < 0x7f && !is_alnum(static_cast<unsigned char>(c));
+    return in_ranges(punctuation_symbol_ranges, c);
+}
+
+bool is_letter_or_digit(char32_t c) noexcept {
+    if (c < 0x80) return is_alnum(static_cast<unsigned char>(c));
+    return in_ranges(letter_digit_ranges, c);
+}
+
 std::string_view trim(std::string_view s) noexcept {
     std::size_t i = 0;
     while (i < s.size()) {

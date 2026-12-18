@@ -14,6 +14,11 @@ enum class Mode { path, host, user_password, fragment };
 
 bool should_escape(unsigned char c, Mode mode) {
     if (is_alnum(c)) return false;
+    // .NET writes these sub-delimiters and brackets of a path as they are ("/a b/c(d)" is "/a b/c(d)"), net/url
+    // escapes them
+    if (mode == Mode::path &&
+        (c == '!' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '[' || c == ']'))
+        return false;
     if (mode == Mode::host) {
         switch (c) {
         case '!': case '$': case '&': case '\'': case '(': case ')': case '*': case '+': case ',': case ';':
@@ -37,7 +42,8 @@ bool should_escape(unsigned char c, Mode mode) {
     default:
         break;
     }
-    return !(mode == Mode::fragment && (c == '!' || c == '(' || c == ')' || c == '*'));
+    // a backslash in a fragment stays as it is in .NET's result
+    return !(mode == Mode::fragment && (c == '!' || c == '(' || c == ')' || c == '*' || c == '\\'));
 }
 
 unsigned char unhex(unsigned char c) {
@@ -212,7 +218,8 @@ bool parse_authority(Url& u, std::string_view authority) {
     return true;
 }
 
-bool parse_no_fragment(std::string_view raw, Url& u) {
+/// lenient: a relative reference as .NET reads it, with ':' in its first segment ("java script:x").
+bool parse_no_fragment(std::string_view raw, Url& u, bool lenient) {
     for (unsigned char c : raw)
         if (c < 0x20 || c == 0x7f) return false; // invalid control character in URL
     if (raw == "*") {
@@ -240,7 +247,7 @@ bool parse_no_fragment(std::string_view raw, Url& u) {
         }
         // a relative-path reference: the first segment cannot contain ':'
         std::string_view segment = rest.substr(0, rest.find('/'));
-        if (segment.find(':') != npos) return false;
+        if (!lenient && segment.find(':') != npos) return false;
     }
 
     if ((!u.scheme.empty() || rest.substr(0, 3) != "///") && rest.substr(0, 2) == "//") {
@@ -257,9 +264,9 @@ bool parse_no_fragment(std::string_view raw, Url& u) {
 }
 
 /// net/url Parse on bytes.
-bool parse_url(std::string_view raw, Url& u) {
+bool parse_url(std::string_view raw, Url& u, bool lenient = false) {
     std::size_t hash = raw.find('#');
-    if (!parse_no_fragment(hash == npos ? raw : raw.substr(0, hash), u)) return false;
+    if (!parse_no_fragment(hash == npos ? raw : raw.substr(0, hash), u, lenient)) return false;
     if (hash != npos) {
         std::string_view frag = raw.substr(hash + 1);
         if (!unescape(frag, Mode::fragment, u.fragment)) return false;
@@ -377,7 +384,8 @@ void split_host_port(std::string_view host_port, std::string_view& host, std::st
     if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
 }
 
-constexpr std::string_view reserved_for_display = "%/?#[]@:!$&'()*+,;=";
+// and the backslash, which .NET keeps escaped too: "a%5Cb" stays (a backslash in a path is read as a slash)
+constexpr std::string_view reserved_for_display = "%/?#[]@:!$&'()*+,;=\\";
 
 bool valid_utf8(std::string_view s) {
     for (std::size_t i = 0; i < s.size();) {
@@ -481,6 +489,39 @@ std::string display_string(const Url& u) {
     return lossy(b);
 }
 
+// A control char of a relative link stands for itself in .NET's result ("a\tb" gives ".../a\tb", but "a%09b" gives
+// ".../a%09b"): while the link is resolved it is a char of the Supplementary Private Use Area-B, U+100000 + the
+// byte, which resolution and display carry through unchanged (escaped as UTF-8, then decoded again).
+constexpr char32_t control_stand_in = 0x100000;
+
+bool is_control(unsigned char c) { return c < 0x20 || c == 0x7f; }
+
+std::string protect_controls(std::string_view s) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (char c : s) {
+        if (is_control(static_cast<unsigned char>(c)))
+            append_utf8(out, control_stand_in + static_cast<unsigned char>(c));
+        else
+            out.push_back(c);
+    }
+    return out;
+}
+
+std::string restore_controls(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size();) {
+        Utf8Char ch = decode_utf8(s, i);
+        if (ch.c >= control_stand_in && ch.c <= control_stand_in + 0x7f && is_control(static_cast<unsigned char>(ch.c - control_stand_in)))
+            out.push_back(static_cast<char>(ch.c - control_stand_in));
+        else
+            out.append(s.substr(i, ch.size));
+        i += ch.size;
+    }
+    return out;
+}
+
 /// A link with its own scheme ("https://…", "mailto:…", "file:…"). "/path" and "//host/path" are relative.
 bool is_absolute_link(std::string_view link) {
     Url u;
@@ -504,8 +545,25 @@ std::string correct_link(std::string_view raw, std::string_view page_url, const 
     if (!base) return std::move(link).str();
     if (is_absolute_link(link)) return std::move(link).str();
     Url r;
-    if (!parse_url(trim(link), r)) return std::move(link).str();
-    return display_string(resolve_reference(*base, r));
+    std::string_view t = trim(link);
+    // On an http(s) page .NET reads a backslash in the path of a relative link as a slash, as browsers do.
+    std::string slashes;
+    if ((base->scheme == "http" || base->scheme == "https") && t.find('\\') != npos) {
+        slashes.assign(t);
+        for (char& c : slashes) {
+            if (c == '?' || c == '#') break;
+            if (c == '\\') c = '/';
+        }
+        t = slashes;
+    }
+    if (parse_url(t, r)) return display_string(resolve_reference(*base, r));
+
+    // What net/url refuses and .NET resolves as a relative link: control chars ("jav\tascript:x"), a ':' in the first
+    // segment of a path that has no scheme ("java script:x"). A link with a scheme stays as it is.
+    std::string protected_link = protect_controls(t);
+    Url lenient;
+    if (!parse_url(protected_link, lenient, true) || !lenient.scheme.empty()) return std::move(link).str();
+    return restore_controls(display_string(resolve_reference(*base, lenient)));
 }
 
 } // namespace detail

@@ -1,7 +1,7 @@
 // Conformance of the features with z3l.FastHtmlParser (.NET): testdata/features holds what the .NET version makes of
 // the parser's pages (expected-conformance, for testdata/conformance/input) and of the feature pages (expected, for
-// testdata/features/input), written by tools/conformance (see its README for the format). Attributes(), Forms() and
-// Form() must give exactly the same on every page.
+// testdata/features/input), written by tools/conformance (see its README for the format). Attributes(), Forms(),
+// Form() and Markdown() must give exactly the same on every page.
 
 #include <doctest/doctest.h>
 
@@ -136,6 +136,59 @@ TEST_CASE("attributes and forms as .NET") {
     for (const auto& f : failed) MESSAGE(f);
     MESSAGE(pages << " pages: " << tags << " tags with attributes, " << form_count << " forms, " << form_ofs
                   << " tags with a form compared");
+    CHECK(pages == 613);
+    CHECK(failed.empty());
+}
+
+TEST_CASE("markdown as .NET") {
+    struct Set {
+        fs::path input, expected;
+    };
+    const Set sets[] = {
+        {testdata() / "conformance" / "input", testdata() / "features" / "expected-conformance"},
+        {testdata() / "features" / "input", testdata() / "features" / "expected"},
+    };
+    const MarkdownOptions no_links{.links = false, .images = false};
+    const MarkdownOptions links_only{.links = true, .images = false};
+    std::vector<std::string> failed;
+    std::size_t pages = 0, scopes = 0, bytes = 0;
+    for (const Set& set : sets) {
+        auto inputs = files(set.input, ".html");
+        REQUIRE(!inputs.empty());
+        for (const auto& input : inputs) {
+            std::string name = input.stem().string();
+            Json expected = test::parse_json(test::read_file((set.expected / (name + ".json")).string()));
+            const Json& md = expected["markdown"];
+            std::string source = test::read_file(input.string());
+            Document doc = Document::parse(source, page_url);
+            ++pages;
+
+            auto check = [&](const std::string& what, const Json& want, const std::string& got) {
+                bytes += got.size();
+                if (want.type == Json::Type::string && want.text == got) return;
+                std::string w = want.dump(), g = Json::str(got).dump();
+                failed.push_back(name + " " + what + where(g, w));
+            };
+            check("page", md["page"], doc.markdown());
+            check("pageNoLinksNoImages", md["pageNoLinksNoImages"], doc.markdown(no_links));
+            check("pageLinksOnly", md["pageLinksOnly"], doc.markdown(links_only));
+            // HtmlText.ToMarkdown gives null for an empty page
+            if (source.empty())
+                CHECK(md["text"].type == Json::Type::null);
+            else
+                check("text", md["text"], html_to_markdown(source));
+            for (const Json& scope : md["scopes"].items) {
+                Node n = doc.node(static_cast<std::size_t>(scope[0].number()));
+                std::string tag = std::to_string(n.index());
+                check("scope " + tag, scope[1], n.markdown());
+                check("scope " + tag + " no links", scope[2], n.markdown(no_links));
+                ++scopes;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < failed.size() && i < 40; ++i) MESSAGE(failed[i]);
+    MESSAGE(pages << " pages, " << scopes << " scopes, " << bytes << " bytes of Markdown compared; " << failed.size()
+                  << " differ");
     CHECK(pages == 613);
     CHECK(failed.empty());
 }

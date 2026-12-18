@@ -133,6 +133,12 @@ inline bool is_whitespace(char32_t c) noexcept {
 bool is_alphabetic(char32_t c) noexcept;
 bool is_numeric(char32_t c) noexcept;
 
+/// .NET char.IsPunctuation || char.IsSymbol: the P* and S* categories, of the BMP only (a .NET char is a UTF-16
+/// code unit; a char above U+FFFF is a surrogate pair there, and neither).
+bool is_punctuation_or_symbol(char32_t c) noexcept;
+/// .NET char.IsLetterOrDigit: the L* categories and Nd, of the BMP only.
+bool is_letter_or_digit(char32_t c) noexcept;
+
 /// Whether s[i..] starts with a whitespace char (ASCII or Unicode), and its size.
 inline Utf8Char space_at(std::string_view s, std::size_t i, bool& space) noexcept {
     unsigned char b = static_cast<unsigned char>(s[i]);
