@@ -25,6 +25,9 @@ struct Url {
 /// Parses a page URL with its own scheme and host; none for anything else.
 std::optional<Url> absolute_url(std::string_view s);
 
+/// A link with a scheme of its own ("https://...", "mailto:...", "file:..."), as .NET's Uri reads it absolute.
+bool is_absolute_link(std::string_view link);
+
 /// The raw attribute value with its character references decoded and made absolute against the page.
 std::string correct_link(std::string_view raw, std::string_view page_url, const Url* base);
 

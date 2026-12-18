@@ -185,6 +185,50 @@ std::string comment = doc.find(fhp::by(fhp::Tag::ARTICLE))->sanitize(options);
 Sanitizing books.toscrape.com (51 KB, with its page URL) takes about 165 μs, parsing it and sanitizing it as a
 fragment about 200 μs (gcc 16, Release; `bench/` has the rows `sanitize ...`).
 
+### Structured data (JSON-LD)
+
+`Document::json_ld()` reads the `<script type="application/ld+json">` blocks of a page: the products, offers,
+breadcrumbs, articles and organizations it describes for search engines. `json_ld(html, url)` parses the page on the
+way. The items, the values of the getters and the errors are the same as `JsonLd()` of the .NET version gives.
+
+```cpp
+auto data = fhp::Document::parse(html, "https://shop.example.com/p/1").json_ld();
+
+if (auto product = data.find("Product")) {        // at the top, in "@graph" or inside another item
+    auto offer = product->get_item("offers");
+    std::optional<std::string> name = product->get_string("name");
+    std::optional<fhp::Decimal> price = offer ? offer->get_decimal("price") : std::nullopt; // price->to_string()
+    std::optional<std::string> image = product->get_url("image"); // absolute, from a string or an ImageObject
+}
+if (auto crumbs = data.find("BreadcrumbList"))
+    for (const fhp::StructuredItem& crumb : crumbs->get_items("itemListElement"))
+        std::cout << crumb.get_string("name").value_or("") << "\n";
+```
+
+- `items()` are the items at the top of the blocks (arrays and `"@graph"` opened, an object with only `"@context"` is
+  none); `find` / `find_all` find a type at any depth (without the schema.org prefix and the case: `"product"` finds
+  `"https://schema.org/Product"`), `find_by_id` and `get_items` follow `{"@id"}` references. An item has `types()`
+  (prefix taken off), `id()`, `position()` (the byte offset of its `<script`), `is(type)`, `has(property)` and
+  `value()`, the item itself as a `JsonValue`.
+- The getters take the different ways sites write one thing: `1990`, `"1990"` and `"1 990,50"` give the same
+  `get_decimal` (a `Decimal`: 28-29 digits, no floating point rounding, `to_string()` as .NET writes it, `to_double()`),
+  a value or an array of them, a value object (`{"@value": ...}`), entities in strings decoded (`&amp;amp;`,
+  `&amp;nbsp;`); `get_strings` and `get_urls` give all of them.
+- A block that is not JSON is read again with the usual mistakes put right (raw line breaks and bad escapes in strings,
+  `\'`, trailing commas and semicolons, comments, `<!-- -->` and CDATA, several objects in one block with or without
+  commas, the whole block escaped as HTML); what still fails is in `errors()` with the position of its block.
+- `JsonValue` is the JSON reader of the library (no dependencies): it accepts and rejects what System.Text.Json does
+  with the options of the .NET version (trailing commas, comments, a depth of 64, no NaN), keeps numbers as written,
+  the order of the members and members given twice (`find` gives the last one, as .NET). `JsonValue::parse` reads one
+  value.
+- A `StructuredData` and its items keep their own copy of the data: they outlive the document, are cheap to copy and
+  can be read from any number of threads.
+
+Reading the JSON-LD of a parsed page takes about 4 μs for books.toscrape.com with a product block (51 KB), 10 μs for a
+BBC News page (374 KB) and 60 μs for a New York Times article (922 KB), up to about 150 μs for a Nike product page
+(797 KB, its variants in large blocks); parsing the page costs more than that (gcc 16, Release; `bench/` has the rows
+`json-ld ...`, and `FHP_BENCH_JSONLD=<folder>` adds the `jsonld-*.html` pages of a folder).
+
 A `Node` is a small handle (the document and an index), cheap to copy. A missing tag is an empty
 `std::optional<Node>`, a missing value is `""`. Decoded values are `CowString`: a view of the page when there is
 nothing to decode, an owned string otherwise (`.view()`, `.str()`, it compares with strings). Every view is valid as
@@ -240,6 +284,14 @@ tags left out or dropped at random, names upper-cased, pages cut off, saved with
   has the cases of the .NET sanitizer tests (XSS vectors, URLs, srcset, styles, options), its hardening tests (linear
   time on hostile markup) and random markup whose result has only allowed tags and attributes and does not change when
   sanitized again.
+- `json-ld as .NET`: `json_ld()` of every page: the items with their types, ids, positions and values (compared as
+  JSON, numbers as written), every getter of every property (`get_string`, `get_strings`, `get_decimal`, `get_url`,
+  `get_urls`, `get_items`), `find_all` of every type and `find_by_id` of every id on the page, and the positions of the
+  blocks that could not be read: 613 pages, all identical. `tests/json_ld_test.cpp` also has the cases of the .NET
+  JSON-LD tests (hostile blocks within a time limit) and of the JSON reader and the decimal numbers; with
+  `FHP_JSONLD_ORACLE=<folder>` it compares any pages with the dump of the .NET version next to them (`<name>.out.json`,
+  the `jsonLd` object of `tools/conformance`): random blocks with every kind of mistake and real pages with JSON-LD
+  were checked so.
 - `attributes and forms as .NET`: `attributes()`, `forms()` (action, method, enctype, controls, the fields, and the
   fields with each control as the submitter) and `form()` of every tag, on the 121 pages above and on 492 feature
   pages (the HTML of the .NET feature tests): 613 pages, 13,310 tags with attributes, 204 forms, 873 tags with a
@@ -251,8 +303,12 @@ levels deep the .NET result depends on the order of an unstable sort.
 
 Intended differences, as in the other ports: `text_line_breaks` joins lines with `"\n"` on every OS, and a missing
 value is `""` (or an empty optional for a tag) where the .NET version returns null. Links resolved against the page are
-written as .NET's `System.Uri` writes them; absolute links are returned as written. A page is read as UTF-8; invalid
-sequences are kept as bytes and read as U+FFFD where text is decoded.
+written as .NET's `System.Uri` writes them; absolute links are returned as written. Not emulated: what .NET does with
+Windows file paths and `file:` links (`c:/x` and `\\server\share` become `file:///c:/x` and `file://server/share`
+there, `FILE:///x` becomes `file:///x` in `get_url`), a link with the scheme of the page and no `//` (`https:/x`), a
+one-letter scheme with nothing after it (`x:`) and `\\` alone; they are returned as written (or resolved as a path).
+A `\uD800` escape in JSON that is not part of a pair reads as U+FFFD (.NET throws when such a string is read). A page
+is read as UTF-8; invalid sequences are kept as bytes and read as U+FFFD where text is decoded.
 
 ## Benchmarks
 
@@ -316,7 +372,8 @@ cmake --install build --prefix <dir>
 - `src/document.cpp`: `Document`, `Node`, `Query`, search and navigation; `src/links.cpp`: href / src, mailto:, tel:
 - `src/css.cpp`: CSS selectors; `src/xpath.cpp`: XPath 1.0; `src/forms.cpp`: forms (port of `HtmlForm.cs`);
   `src/markdown.cpp`: HTML → Markdown (port of `Core/Markdown`); `src/sanitize.cpp`: the sanitizer (port of
-  `Core/Sanitizer`)
+  `Core/Sanitizer`); `src/json.cpp`: `JsonValue`, `Decimal` and the JSON reader; `src/json_ld.cpp`: JSON-LD (port of
+  `Core/JsonLd` and the `Structured*` classes)
 - `include/fasthtmlparser/tag.hpp`, `attr.hpp`, `src/entities.inc`, `src/unicode_tables.inc`: generated by
   `python tools/gen.py ../fasthtmlparser` from the tables of the Go port and the Unicode database
 - `tests/`: doctest; `testdata/`: the pages and the .NET output (shared with the Rust port); `testdata/features`: the

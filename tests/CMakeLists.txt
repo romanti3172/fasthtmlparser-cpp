@@ -11,6 +11,7 @@ add_executable(fasthtmlparser_tests
     conformance_test.cpp
     features_test.cpp
     forms_test.cpp
+    json_ld_test.cpp
     markdown_test.cpp
     sanitize_test.cpp)
 target_link_libraries(fasthtmlparser_tests PRIVATE fasthtmlparser::fasthtmlparser doctest::doctest)

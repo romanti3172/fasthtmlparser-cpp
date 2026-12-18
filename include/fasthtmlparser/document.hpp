@@ -14,6 +14,7 @@
 
 #include "attr.hpp"
 #include "cow_string.hpp"
+#include "structured_data.hpp"
 #include "tag.hpp"
 
 namespace fasthtmlparser {
@@ -725,6 +726,12 @@ public:
     /// page URL relative links and images are made absolute. One pass over the tags: linear time on any markup.
     std::string sanitize() const;
     std::string sanitize(const SanitizeOptions& options) const;
+
+    /// The structured data of the page (schema.org): the items of its <script type="application/ld+json"> blocks
+    /// (products, offers, breadcrumbs, articles, organizations...), with the blocks that could not be read in
+    /// StructuredData::errors. With a page URL StructuredItem::get_url gives absolute addresses. The result keeps its
+    /// own copy of the data: it outlives the document.
+    StructuredData json_ld() const;
 
     /// The tags the XPath expression selects. Throws std::invalid_argument on an invalid expression and
     /// std::logic_error on one that gives no node-set.
