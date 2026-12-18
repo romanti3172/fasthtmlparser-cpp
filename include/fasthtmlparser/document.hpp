@@ -18,6 +18,7 @@
 namespace fasthtmlparser {
 
 class Document;
+class Form;
 class Node;
 
 namespace detail {
@@ -119,6 +120,31 @@ struct Name {
 struct Attribute {
     std::string_view name;
     std::string_view value;
+};
+
+/// An attribute as Node::attributes gives it, the way a browser reads it: the name in lower case and the value
+/// decoded. The views are valid as long as the Document.
+struct TagAttribute {
+    /// The name in lower case ("DATA-ID" → "data-id").
+    CowString name;
+    /// The value with character references decoded (title="It&#39;s" → "It's"), as Node::attr gives it; "" for an
+    /// attribute without a value (<input disabled>).
+    CowString value;
+    /// The value exactly as written in the source, as Node::attr_raw gives it.
+    std::string_view body;
+    /// Whether the attribute has a value: false for <input disabled>, true for disabled="".
+    bool has_value = false;
+
+    /// name="value", or the name alone for an attribute without a value.
+    std::string to_string() const;
+};
+
+/// A name / value pair a form sends (see Form::fields).
+struct FormField {
+    std::string name;
+    std::string value;
+
+    friend bool operator==(const FormField&, const FormField&) = default;
 };
 
 // ----- the search shortcuts of z3l.FastHtmlParser, on a Document (the page) and a Node (the tags inside it) -----
@@ -269,8 +295,12 @@ public:
     std::string_view attr_raw(std::string_view name) const noexcept;
     /// Whether one of the space-separated classes equals class_name (case-insensitive).
     bool has_class(std::string_view class_name) const;
-    /// The attributes of the opening tag in source order.
+    /// The attributes of the opening tag in source order, as written (raw names and values).
     std::vector<Attribute> attrs() const;
+    /// All attributes of the tag in source order, as a browser reads them: names in lower case, values decoded, and
+    /// of attributes with the same name only the first one (<a id=1 ID=2> has one id, "1"). Empty for a comment, a
+    /// doctype or an XML declaration.
+    std::vector<TagAttribute> attributes() const;
 
     CowString attribute_id() const { return attr(attr::ID); }
     CowString attribute_name() const { return attr(attr::NAME); }
@@ -294,6 +324,14 @@ public:
     std::string href_mail_to() const;
     /// The number of a tel: link (everything after the first ':'), or "" for other links.
     std::string href_telephone() const;
+
+    // ----- forms -----
+
+    /// The form of the tag: the tag itself when it is a <form>; for a control with form="id" the form with that id;
+    /// otherwise the nearest enclosing <form>. None when there is none.
+    std::optional<Form> form() const;
+    /// The forms inside this tag, in document order.
+    std::vector<Form> forms() const;
 
     // ----- navigation -----
 
@@ -423,6 +461,52 @@ private:
     std::uint32_t index_ = 0;
 };
 
+// ----- Form -----
+
+/// A <form> and what a browser would send when it is submitted: action(), method(), enctype() and fields(). Get
+/// one with Node::form or Document::forms. A small handle, valid as long as its Document.
+class Form {
+public:
+    /// The <form> tag.
+    Node node() const noexcept { return node_; }
+    /// The URL the form is sent to: the action attribute made absolute against the page URL, or the page URL when
+    /// the form has no action.
+    std::string action() const;
+    /// "get" (the default), "post" or "dialog".
+    std::string_view method() const;
+    /// "application/x-www-form-urlencoded" (the default), "multipart/form-data" or "text/plain".
+    std::string_view enctype() const;
+    /// The controls of the form in document order: the input, select, textarea and button tags inside it, and
+    /// those outside it that name it with form="id".
+    std::vector<Node> controls() const;
+    /// The name / value pairs a browser sends when the form is submitted, in document order (form_urlencoded writes
+    /// them as a request body). As in a browser:
+    /// - controls without a name and disabled ones (disabled, or inside <fieldset disabled>) are left out;
+    /// - a checkbox or radio button is sent only when checked, with its value or "on"; of the radio buttons with
+    ///   one name only the last checked one is;
+    /// - a select sends its selected options; one without multiple sends its last selected option, or the first
+    ///   option that is not disabled when none is selected; an option without a value sends its text;
+    /// - a textarea sends its text; line breaks are sent as CR LF;
+    /// - submit buttons are sent only as the submitter: pass the button that is "clicked" (an ASP.NET postback often
+    ///   needs it); an image button sends name.x=0 and name.y=0;
+    /// - file inputs are left out.
+    std::vector<FormField> fields(std::optional<Node> submitter = std::nullopt) const;
+    /// "METHOD action", e.g. "POST https://example.com/login".
+    std::string to_string() const;
+
+    friend bool operator==(const Form& a, const Form& b) noexcept { return a.node_ == b.node_; }
+
+private:
+    friend class Node;
+    friend class Document;
+    explicit Form(Node node) noexcept : node_(node) {}
+    Node node_;
+};
+
+/// The fields as an application/x-www-form-urlencoded request body ("a=1&b=x+y"): bytes other than ASCII letters,
+/// digits and *-._ are percent-encoded, a space is written as '+'.
+std::string form_urlencoded(const std::vector<FormField>& fields);
+
 /// The tags of a document in document order.
 class NodeRange {
 public:
@@ -521,6 +605,9 @@ public:
     /// The tags that match the CSS selector. Throws std::invalid_argument on an invalid selector.
     std::vector<Node> css(std::string_view selector) const;
     std::optional<Node> css_first(std::string_view selector) const;
+
+    /// All forms of the document, in document order.
+    std::vector<Form> forms() const;
 
     /// The tags the XPath expression selects. Throws std::invalid_argument on an invalid expression and
     /// std::logic_error on one that gives no node-set.

@@ -133,6 +133,13 @@ private:
     std::size_t pos_;
 };
 
+/// The string in lower case as .NET's ToLowerInvariant writes it: each char by its simple mapping. A view of s when
+/// it has nothing to lower.
+CowString lower_invariant(std::string_view s);
+
+/// Whether the tag has the attribute, with or without a value (as the CSS selector [name]).
+bool has_attribute(const Node& n, std::string_view name);
+
 /// Compares the decoded value; it allocates only when the raw value has '&' or CR.
 bool attr_equals(std::string_view raw, std::string_view value);
 

@@ -117,6 +117,16 @@ bool AttrScanner::next(ScannedAttr& a) noexcept {
     }
 }
 
+bool has_attribute(const Node& n, std::string_view name) {
+    if (!n.attr_raw(name).empty()) return true;
+    if (data(n).key == Tag::COMMENT.index()) return false;
+    AttrScanner s(n);
+    ScannedAttr a;
+    while (s.next(a))
+        if (equal_fold(s.name(a), name)) return true;
+    return false;
+}
+
 bool attr_equals(std::string_view raw, std::string_view value) {
     if (needs_decoding(raw)) return decode(raw, true) == value;
     return raw == value;
@@ -194,6 +204,68 @@ std::vector<Attribute> Node::attrs() const {
     detail::AttrScanner s(*this);
     detail::ScannedAttr a;
     while (s.next(a)) out.push_back({s.name(a), s.value(a)});
+    return out;
+}
+
+namespace detail {
+
+CowString lower_invariant(std::string_view name) {
+    bool upper = false;
+    for (unsigned char c : name)
+        if (detail::is_upper_ascii(c) || c >= 0x80) {
+            upper = true;
+            break;
+        }
+    if (!upper) return CowString(name);
+    std::string out;
+    out.reserve(name.size());
+    for (std::size_t i = 0; i < name.size();) {
+        unsigned char b = static_cast<unsigned char>(name[i]);
+        if (b < 0x80) {
+            out.push_back(detail::to_lower_ascii(static_cast<char>(b)));
+            ++i;
+            continue;
+        }
+        detail::Utf8Char ch = detail::decode_utf8(name, i);
+        char32_t lower = detail::simple_lower(ch.c);
+        if (lower == ch.c)
+            out.append(name.substr(i, ch.size)); // also keeps an invalid sequence as it is
+        else
+            detail::append_utf8(out, lower);
+        i += ch.size;
+    }
+    return CowString(std::move(out));
+}
+
+} // namespace detail
+
+std::vector<TagAttribute> Node::attributes() const {
+    std::vector<TagAttribute> out;
+    if (!detail::is_element(doc(*this), index())) return out;
+    detail::AttrScanner s(*this);
+    detail::ScannedAttr a;
+    while (s.next(a)) {
+        std::string_view name = s.name(a);
+        bool seen = false;
+        for (const TagAttribute& t : out)
+            if (detail::equal_fold(name, t.name)) {
+                seen = true;
+                break;
+            }
+        if (seen) continue;
+        std::string_view raw = s.value(a);
+        out.push_back(TagAttribute{detail::lower_invariant(name), detail::decode(raw, true), raw, a.value_start != npos});
+    }
+    return out;
+}
+
+std::string TagAttribute::to_string() const {
+    std::string out(name.view());
+    if (has_value) {
+        out += "=\"";
+        out += value.view();
+        out.push_back('"');
+    }
     return out;
 }
 
