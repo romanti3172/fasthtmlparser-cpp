@@ -101,6 +101,49 @@ without `value` its text; a `textarea` its text; text fields drop line breaks, u
 break is sent as CR LF. Submit buttons are sent only as the submitter (an image button as `name.x=0` and `name.y=0`);
 file inputs are left out.
 
+### Markdown
+
+`Document::markdown()` gives a page, and `Node::markdown()` any part of it, as Markdown (CommonMark with the GitHub
+tables, strikethrough and task lists): for a language model, a search index, a note to keep. The output is the same,
+byte for byte, as `Markdown()` of the .NET version.
+
+```cpp
+auto doc = fhp::Document::parse(page, "https://example.com/blog/post");
+
+std::string all = doc.markdown();                                 // the whole page
+std::string article = doc.find(fhp::by(fhp::Tag::ARTICLE))->markdown(); // one part of it
+std::string specs = doc.css_first("table.specs")->markdown();      // "| Name | Value |\n| --- | --- |\n| ..."
+
+// only the text and its structure: less to read for a language model
+std::string text = doc.find(fhp::by(fhp::Tag::MAIN))->markdown({.links = false, .images = false});
+
+fhp::html_to_markdown("<h2>Title</h2><p>Some <b>bold</b> text</p>"); // "## Title\n\nSome **bold** text"
+```
+
+- Headings, paragraphs, line breaks, emphasis, strikethrough, quotes, rules, nested lists (numbered from their `start`,
+  task lists with checkboxes), definition lists, code spans, code blocks with their language (`class="language-…"`),
+  links and images with their titles.
+- A table of data becomes a GitHub table: `colspan` and `rowspan` keep the columns in place, and a table without a
+  heading row gets an empty one. A table that only lays out a page (a table inside it, a single column,
+  `role="presentation"`) is written as the blocks in its cells.
+- Only what a browser shows: `head`, `script`, `style`, `noscript`, `template`, comments, `svg` and form controls are
+  left out. A tag asked for directly (`title`) still gives its text.
+- Links and images are absolute when the document has a page URL, the same addresses as `href()` / `src()` give. An
+  image that a script loads on scroll is taken from `data-src` (`data-lazy-src`, `data-original`); a link without an
+  address, with `#` or with a script is written as its text. `MarkdownOptions{.links = false}` keeps only the text of
+  links, `.images = false` leaves images out.
+- Text gets a backslash only where Markdown would read it as its own: `snake_case`, `2 * 3`, `[1]` and `AT&T` stay as
+  they are; `*text*`, or a line that starts with `#`, `-` or `1.`, is escaped.
+- The Markdown renders as the page reads: emphasis that Markdown would not take for emphasis (`**Note:**text`) gets an
+  empty comment next to it, two lists in a row get different markers, a link around several blocks becomes a link in
+  each of them.
+- One pass over the parsed tags, linear time on any markup (nesting is indented up to 32 levels, 64 chars; padding of
+  uneven tables is bounded). Lines end with LF; the result has no line break at its start or end, `""` when nothing is
+  shown.
+
+A conversion takes about 150 μs for books.toscrape.com (51 KB, 20 books with their links and images) and 105 μs
+without links and images (gcc 16, Release; `bench/` has the rows `markdown ...`).
+
 A `Node` is a small handle (the document and an index), cheap to copy. A missing tag is an empty
 `std::optional<Node>`, a missing value is `""`. Decoded values are `CowString`: a view of the page when there is
 nothing to decode, an owned string otherwise (`.view()`, `.str()`, it compares with strings). Every view is valid as
@@ -146,6 +189,10 @@ tags left out or dropped at random, names upper-cased, pages cut off, saved with
 - `no crash on mangled pages`: pages cut, spliced and sprinkled with markup, multi-byte text and invalid UTF-8; every
   method on every tag and a set of queries must run (`FASTHTML_FUZZ_ROUNDS=200` for a longer run).
 
+- `markdown as .NET`: `markdown()` of every page (with links and images, without them, links only), `html_to_markdown`
+  of its source (no page URL) and `markdown()` of up to six blocks per page, with and without links and images: 613
+  pages, 647 blocks, about 1.25 MB of Markdown, all byte-identical. `tests/markdown_test.cpp` has the cases of the
+  .NET Markdown tests and its hardening tests (linear time on hostile markup, pages cut anywhere, random markup).
 - `attributes and forms as .NET`: `attributes()`, `forms()` (action, method, enctype, controls, the fields, and the
   fields with each control as the submitter) and `form()` of every tag, on the 121 pages above and on 492 feature
   pages (the HTML of the .NET feature tests): 613 pages, 13,310 tags with attributes, 204 forms, 873 tags with a
@@ -220,7 +267,8 @@ cmake --install build --prefix <dir>
 - `src/attributes.cpp`, `src/decode.cpp`, `src/text.cpp`: attributes, character references, visible text and text with
   line breaks
 - `src/document.cpp`: `Document`, `Node`, `Query`, search and navigation; `src/links.cpp`: href / src, mailto:, tel:
-- `src/css.cpp`: CSS selectors; `src/xpath.cpp`: XPath 1.0; `src/forms.cpp`: forms (port of `HtmlForm.cs`)
+- `src/css.cpp`: CSS selectors; `src/xpath.cpp`: XPath 1.0; `src/forms.cpp`: forms (port of `HtmlForm.cs`);
+  `src/markdown.cpp`: HTML → Markdown (port of `Core/Markdown`)
 - `include/fasthtmlparser/tag.hpp`, `attr.hpp`, `src/entities.inc`, `src/unicode_tables.inc`: generated by
   `python tools/gen.py ../fasthtmlparser` from the tables of the Go port and the Unicode database
 - `tests/`: doctest; `testdata/`: the pages and the .NET output (shared with the Rust port); `testdata/features`: the

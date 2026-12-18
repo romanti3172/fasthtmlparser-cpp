@@ -23,6 +23,7 @@ add_library(fasthtmlparser
     src/document.cpp
     src/forms.cpp
     src/links.cpp
+    src/markdown.cpp
     src/parse.cpp
     src/text.cpp
     src/xpath.cpp)

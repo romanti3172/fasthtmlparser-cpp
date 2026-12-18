@@ -147,6 +147,16 @@ struct FormField {
     friend bool operator==(const FormField&, const FormField&) = default;
 };
 
+/// What markdown() keeps of a page besides its text.
+///
+///     doc.markdown({.links = false, .images = false}); // less to read for a language model
+struct MarkdownOptions {
+    /// Links are written as [text](address); false keeps only their text.
+    bool links = true;
+    /// Images are written as ![alt](address); false leaves them out.
+    bool images = true;
+};
+
 // ----- the search shortcuts of z3l.FastHtmlParser, on a Document (the page) and a Node (the tags inside it) -----
 
 /// The return types are deduced: Node is not complete where Node derives from this class.
@@ -332,6 +342,13 @@ public:
     std::optional<Form> form() const;
     /// The forms inside this tag, in document order.
     std::vector<Form> forms() const;
+
+    // ----- Markdown -----
+
+    /// The tag as Markdown (CommonMark with the GitHub tables, strikethrough and task lists): the tag itself with
+    /// its content, so a heading gives "## Title", a link "[text](address)", a table a table; "" when nothing in it
+    /// is shown. Links and images are absolute when the document has a page URL. See Document::markdown.
+    std::string markdown(const MarkdownOptions& options = {}) const;
 
     // ----- navigation -----
 
@@ -609,6 +626,15 @@ public:
     /// All forms of the document, in document order.
     std::vector<Form> forms() const;
 
+    /// The whole document as Markdown: headings, lists, links, images, tables, code blocks, quotes and emphasis
+    /// (CommonMark with the GitHub tables, strikethrough and task lists). Only what a browser shows is text (head,
+    /// script, style, comments, svg and form controls are left out); whitespace is collapsed as a browser collapses
+    /// it; lines end with LF, and the result has no line break at its start or end. Text is escaped only where
+    /// Markdown would read it as its own. Links and images are absolute when the document has a page URL, as
+    /// Node::href gives them. A table of data is a table (colspan and rowspan as empty cells), a table used for the
+    /// layout of a page the blocks in its cells. One pass over the tags: linear time on any markup.
+    std::string markdown(const MarkdownOptions& options = {}) const;
+
     /// The tags the XPath expression selects. Throws std::invalid_argument on an invalid expression and
     /// std::logic_error on one that gives no node-set.
     std::vector<Node> xpath(std::string_view expression) const;
@@ -637,6 +663,9 @@ std::string html_to_text(std::string_view html);
 
 /// The text of an HTML fragment with the visible line structure kept, as Node::text_line_breaks gives it.
 std::string html_to_text_line_breaks(std::string_view html);
+
+/// An HTML fragment as Markdown, as Document::markdown gives it (no page URL: links stay as written); "" for "".
+std::string html_to_markdown(std::string_view html, const MarkdownOptions& options = {});
 
 /// The tags of the list at the level of the first one (the outermost tags of a find_all result).
 std::vector<Node> first_level(const std::vector<Node>& nodes);

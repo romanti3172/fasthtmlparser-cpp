@@ -194,6 +194,10 @@ def unicode_tables() -> str:
         "case_ignorable_ranges",
         ranges(lambda cp: cat(chr(cp)) in ("Mn", "Me", "Cf", "Lm", "Sk") or chr(cp) in "'.:^`·‘’․﹒＇．"),
     )
+    # .NET's char.IsPunctuation || char.IsSymbol and char.IsLetterOrDigit, for the escaping of Markdown. A .NET char is
+    # a UTF-16 code unit: only the BMP (a char above it is a surrogate pair, neither).
+    emit_ranges("punctuation_symbol_ranges", ranges(lambda cp: cp <= 0xFFFF and cat(chr(cp))[0] in "PS"))
+    emit_ranges("letter_digit_ranges", ranges(lambda cp: cp <= 0xFFFF and (cat(chr(cp))[0] == "L" or cat(chr(cp)) == "Nd")))
     return "".join(b)
 
 

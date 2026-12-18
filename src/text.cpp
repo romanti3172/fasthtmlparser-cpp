@@ -39,6 +39,8 @@ std::string_view invisible_content_end(std::string_view tag) {
     return end;
 }
 
+} // namespace
+
 /// s[i] is '<'. Returns the index of the last byte of what is not text there: a comment, a tag, or a tag together
 /// with invisible content (script, style, ...) up to its end tag. npos: an unterminated tag. The result may be
 /// "one before i" (the wrapped -1 of an empty raw-text run at the very start); callers add 1 to it.
@@ -52,6 +54,8 @@ std::size_t skip_markup(std::string_view s, std::size_t i) {
     if (!end_tag.empty()) return find_raw_text_end(s, tag_end + 1, end_tag) - 1;
     return tag_end;
 }
+
+namespace {
 
 /// Whether the markup at s[i] ('<') is a tag that separates words in the one-line text, as in jsoup's text(): <br>,
 /// a block element or a table cell, opening or closing. Comments, declarations, inline and unknown tags do not.
