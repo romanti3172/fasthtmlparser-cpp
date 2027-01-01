@@ -2,17 +2,25 @@
 
 [![CI](https://github.com/romanti3172/fasthtmlparser-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/romanti3172/fasthtmlparser-cpp/actions/workflows/ci.yml)
 
-**Website:** [fasthtmlparser.com](https://fasthtmlparser.com): try the parser on any page, documentation and every language.
-
 C++20 port of [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): a fast HTML / XML parser for
 scraping, with **XPath 1.0** and **CSS selectors**. It is built for extracting data, not for building a DOM: a page
 becomes a flat list of tags that hold only positions in the source. Text, attributes and entities are read when you
 ask for them, and a value that needs no decoding is a `std::string_view` of the page.
 
-The whole API is ported: the parser, attributes, HTML5 entities, visible text and text with line breaks,
-`find` / `find_all`, navigation, links, XPath 1.0, CSS selectors and the one-call shortcuts. It is a port of its own,
-not a wrapper: there are also ports to [Go](https://github.com/romanti3172/fasthtmlparser),
-[Rust](https://github.com/romanti3172/fasthtmlparser-rs), Java, TypeScript, Python, PHP and Ruby.
+**[fasthtmlparser.com](https://fasthtmlparser.com)** · [Documentation](https://fasthtmlparser.com/docs) · [Benchmarks](#benchmarks) · [License](#license)
+
+## Features
+
+- **CSS selectors and XPath 1.0**: `doc.css(...)`, `doc.xpath(...)`, compiled and cached.
+- **Text as a reader sees it**, attributes decoded, links made absolute.
+- **Forms** as a browser submits them: `form.fields(std::nullopt)`.
+- **HTML to Markdown** with tables, lists and code blocks: `doc.markdown()`.
+- **HTML sanitizer** for untrusted markup: `doc.sanitize()`.
+- **JSON-LD**: the schema.org products, prices and articles of a page: `doc.json_ld()`.
+- **The same results** as the .NET original and the ports to [other languages](https://fasthtmlparser.com/#languages), checked on the same test pages.
+- Article extraction (Readability) is not in this port.
+
+## Install
 
 C++20, no dependencies; tested with MSVC, gcc and clang (CI on Windows and Linux; std::pmr, floating-point `std::to_chars`, `<bit>`). CMake:
 
@@ -25,6 +33,34 @@ target_link_libraries(app PRIVATE fasthtmlparser::fasthtmlparser)
 
 or `cmake --install` it and `find_package(fasthtmlparser CONFIG REQUIRED)` (the install exports the
 `fasthtmlparser::fasthtmlparser` target and a package config, as vcpkg and Conan recipes expect).
+
+## Quick start
+
+```cpp
+#include <fasthtmlparser/fasthtmlparser.hpp>
+#include <iostream>
+
+int main() {
+    std::string html = R"(<article class="book"><h3><a href="b/1">A Light in the Attic</a></h3><p class="price">£51.77</p></article>)";
+    auto doc = fhp::Document::parse(html, "https://example.com/");
+
+    for (fhp::Node book : doc.css("article.book")) {
+        auto link = book.css_first("h3 a");
+        std::cout << link->text() << ' ' << link->href() << ' ' << book.css_first("p.price")->text() << '\n';
+    }
+    std::cout << doc.markdown() << '\n';
+}
+```
+
+## Documentation
+
+- [Documentation](https://fasthtmlparser.com/docs) and [guides](https://fasthtmlparser.com/guides): HTML to Markdown, article
+  extraction, JSON-LD.
+- Try it without installing: [the tag tree, CSS and XPath of any page](https://fasthtmlparser.com/#try), [a page as Markdown](https://htmltomarkdown.fasthtmlparser.com).
+- Below: [the API in one page](#the-api-in-one-page), [forms](#forms), [markdown](#markdown), [sanitizing HTML](#sanitizing-html), [structured data (JSON-LD)](#structured-data-json-ld),
+  [benchmarks](#benchmarks).
+
+## The API in one page
 
 ```cpp
 #include <fasthtmlparser/fasthtmlparser.hpp>
@@ -383,10 +419,11 @@ cmake --install build --prefix <dir>
 
 ## License
 
-Same terms as [z3l.FastHtmlParser](https://github.com/romanti3172/z3l.FastHtmlParser): the
-[PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0)
-(SPDX `PolyForm-Small-Business-1.0.0`), free for individuals and for companies with fewer than 100 people and
-under about USD 1 million revenue, including commercial use; see [LICENSE.md](LICENSE.md).
-Larger companies need a one-time [commercial license](https://github.com/romanti3172/z3l.FastHtmlParser/blob/main/COMMERCIAL-LICENSE.md)
-(USD 1,000, all z3l libraries): [pricing](https://fasthtmlparser.com/#pricing).
-Source-available, not an OSI open-source license.
+**Source-available.** Free for individuals and for companies with fewer than 100 people and under about USD 1 million
+annual revenue, commercial use included. Larger organizations pay once: USD 1,000 for every z3l library, all versions
+([commercial license](https://github.com/romanti3172/z3l.FastHtmlParser/blob/main/COMMERCIAL-LICENSE.md),
+[pricing](https://fasthtmlparser.com/#pricing)).
+
+The free part is the [PolyForm Small Business License 1.0.0](https://polyformproject.org/licenses/small-business/1.0.0)
+(SPDX `PolyForm-Small-Business-1.0.0`) with additional permissions: see [LICENSE.md](LICENSE.md). It is not an
+OSI open-source license.
